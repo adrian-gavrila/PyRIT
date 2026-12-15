@@ -30,7 +30,8 @@ export function message(
 /** The backend's details of a saved agent message; `overrides` change them. */
 export function details(sequence: number, overrides: Partial<AgentMessageDetails> = {}): AgentMessageDetails {
   return {
-    sequence, target_registry_name: null, turn_end: null, follows_unanswered: false, lookups: [], ...overrides,
+    sequence, target_registry_name: null, turn_end: null, follows_unanswered: false, lookups: [], proposals: [],
+    proposal_start: null, ...overrides,
   }
 }
 

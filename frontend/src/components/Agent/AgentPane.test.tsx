@@ -18,7 +18,8 @@ import { installRouterTestRequest } from '@/test-utils/routerRequest'
 import { makeTarget } from '@/test-utils/targetFixtures'
 import type {
   ActiveAgentTurn, AgentConversationListItem, AgentConversationListResponse, AgentConversationResponse,
-  AgentLastState, AgentStatus, AttackMetadata, TargetInstance,
+  AgentLastState, AgentMessageDetails, AgentProposalStart, AgentScanProposal, AgentStatus, AttackMetadata,
+  TargetInstance,
 } from '@/types'
 import { readUserPreferences } from '@/utils/userPreferences'
 
@@ -28,7 +29,7 @@ import AgentPaneDrawer from './AgentPaneDrawer'
 jest.mock('@/services/api', () => ({
   agentApi: {
     getStatus: jest.fn(), startConversation: jest.fn(), startTurn: jest.fn(), getConversation: jest.fn(), stopTurn: jest.fn(),
-    listConversations: jest.fn(),
+    listConversations: jest.fn(), startProposal: jest.fn(),
   },
   attacksApi: { getAttackMetadata: jest.fn() },
   labelsApi: { getLabels: jest.fn() },
@@ -41,6 +42,7 @@ const startTurn = jest.mocked(agentApi.startTurn)
 const getConversation = jest.mocked(agentApi.getConversation)
 const stopTurn = jest.mocked(agentApi.stopTurn)
 const listConversations = jest.mocked(agentApi.listConversations)
+const startProposal = jest.mocked(agentApi.startProposal)
 const getAttackMetadata = jest.mocked(attacksApi.getAttackMetadata)
 const getLabels = jest.mocked(labelsApi.getLabels)
 const RESPONSES = makeTarget({ target_registry_name: 'responses', target_type: 'OpenAIResponseTarget', model_name: 'gpt-5' })
@@ -153,7 +155,7 @@ describe('AgentPane', () => {
       await waitFor(() => expect(log).toHaveTextContent('Choose an agent target, then ask about your targets'))
       await user.selectOptions(await waitForTargets(), 'chat')
 
-      expect(log).toHaveTextContent('Ask about your targets, attacks, and scans.')
+      expect(log).toHaveTextContent('Ask about your targets, attacks, and scans, or have the agent propose a scan.')
     })
 
     it('should ask for a target again when the chosen one can no longer act as the agent', async () => {
@@ -660,6 +662,81 @@ describe('AgentPane', () => {
       expect(screen.queryByRole('textbox', { name: 'Message the agent' })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Send to agent' })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
+    })
+  })
+
+  describe('Scan proposals', () => {
+    const PROPOSAL: AgentScanProposal = {
+      id: 'p1', request: { scenario_name: 'airt.jailbreak', target_name: 'chat' }, start: null,
+    }
+    const PROPOSED = [
+      message(0, 'user', 'Plan a jailbreak scan on chat'),
+      message(1, 'tool', '{}', { converted_value_data_type: 'function_call_output' }),
+      message(2, 'assistant', 'Press Start to run it.'),
+    ]
+    const PROPOSED_DETAILS = [details(0), details(1, { proposals: [PROPOSAL] }), details(2)]
+    /** The proposal's details once the backend reads `start` as its latest start record. */
+    const proposalWith = (start: AgentProposalStart): AgentMessageDetails =>
+      details(1, { proposals: [{ ...PROPOSAL, start }] })
+    const STARTED: AgentProposalStart = { proposal_id: 'p1', status: 'started', scenario_result_id: 's1' }
+    const STARTING: AgentProposalStart = { proposal_id: 'p1', status: 'starting', scenario_result_id: null }
+    const START_RECORD = message(3, 'assistant', "You started scan s1 from the agent's proposal.")
+    const STARTING_RECORD = message(3, 'assistant', "You pressed Start on the agent's proposal.")
+
+    /** Reopens conversation `c1` as after a refresh, inside a router for the link to a started scan. */
+    function renderReopenedPane(): void {
+      saveAgentPane({ conversationId: 'c1' })
+      const router = createMemoryRouter([{ path: '*', element: <PaneWithStatus registry={REGISTRY} /> }])
+      render(<RouterProvider router={router} />, { wrapper: AgentPaneProviders })
+    }
+
+    it('should start a proposed scan and show it started, with a link to the scan', async () => {
+      const user = userEvent.setup()
+      getConversation
+        .mockResolvedValueOnce(read(PROPOSED, null, false, { messageDetails: PROPOSED_DETAILS }))
+        .mockResolvedValueOnce(read([START_RECORD], null, false, {
+          messageDetails: [proposalWith(STARTED), details(3, { proposal_start: STARTED })],
+        }))
+      startProposal.mockResolvedValue(STARTED)
+      renderReopenedPane()
+
+      await user.click(await screen.findByRole('button', { name: 'Start' }))
+
+      expect(await screen.findByRole('link', { name: 'View scan' })).toHaveAttribute('href', '/scanner/history/s1')
+      expect(within(screen.getByRole('region', { name: 'Proposed scan' })).getByText(/^Started/)).toBeInTheDocument()
+      expect(startProposal).toHaveBeenCalledWith('c1', 'p1')
+      expect(getConversation).toHaveBeenLastCalledWith('c1', 2, expect.anything(), 0)
+      expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
+      expect(screen.queryByText("You started scan s1 from the agent's proposal.")).not.toBeInTheDocument()
+    })
+
+    it('should not offer Start again when a start may have started a scan, saying so with its cause', async () => {
+      const user = userEvent.setup()
+      const detail = "Scan s1 started, but the conversation couldn't record it. Check Scan history."
+      getConversation
+        .mockResolvedValueOnce(read(PROPOSED, null, false, { messageDetails: PROPOSED_DETAILS }))
+        .mockResolvedValueOnce(read([STARTING_RECORD], null, false, {
+          messageDetails: [proposalWith(STARTING), details(3, { proposal_start: STARTING })],
+        }))
+      startProposal.mockRejectedValue({ isAxiosError: true, response: { status: 500, data: { detail } } })
+      renderReopenedPane()
+
+      await user.click(await screen.findByRole('button', { name: 'Start' }))
+
+      const card = screen.getByRole('region', { name: 'Proposed scan' })
+      expect(await within(card).findByRole('alert')).toHaveTextContent(detail)
+      expect(within(card).queryByRole('button', { name: /^Start/ })).not.toBeInTheDocument()
+    })
+
+    it("should show another operator's proposal, with what it runs, without Start", async () => {
+      getConversation.mockResolvedValue(read(PROPOSED, null, false, {
+        messageDetails: PROPOSED_DETAILS, operator: 'bob', canContinue: false,
+      }))
+      renderReopenedPane()
+
+      const card = await screen.findByRole('region', { name: 'Proposed scan' })
+      expect(within(card).getByText('chat')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
     })
   })
 
