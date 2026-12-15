@@ -115,9 +115,17 @@ async def _save_messages_async(*, conversation_id: uuid.UUID, messages: Sequence
     memory = CentralMemory.get_memory_instance()
     # Updated first, so a failure there can't follow a fully saved reply as its turn's failure.
     await memory.mark_copyrit_agent_conversation_updated_async(conversation_id=conversation_id)
-    # One at a time, each with the next sequence, as the prompt normalizer saves a send's responses.
-    for message in messages:
-        await memory.add_message_to_memory_async(request=message)
+    # A tool round is one assistant message followed by all its tool results. Commit them together
+    # so a reader never advances past a call before its results are available.
+    start = 0
+    for index, message in enumerate(messages):
+        if index + 1 < len(messages) and messages[index + 1].api_role == "tool":
+            continue
+        if start == index:
+            await memory.add_message_to_memory_async(request=message)
+        else:
+            await memory.add_messages_to_memory_async(messages=messages[start : index + 1])
+        start = index + 1
 
 
 def _page_notes(*, conversation_id: str, message: Message) -> list[Message]:

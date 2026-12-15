@@ -100,7 +100,8 @@ export default function AgentPane({ registry, onOpenTargetSetup, agent, conversa
   }
 
   const openConversation = (conversationId: string): void => {
-    if (conversationId !== conversation.conversationId) conversation.open(conversationId)
+    // An idle conversation may have new messages from another tab. A running turn already polls.
+    if (conversationId !== conversation.conversationId || !responding) conversation.open(conversationId)
     // The chosen entry closes with History, so focus moves once the conversation shows.
     flushSync(() => { setShowHistory(false) })
     historyButtonRef.current?.focus()

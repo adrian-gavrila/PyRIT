@@ -571,6 +571,23 @@ describe('AgentPane', () => {
       expect(screen.queryByText('Database is down')).not.toBeInTheDocument()
     })
 
+    it('should show a reply from another tab when the current conversation is selected again', async () => {
+      const user = userEvent.setup()
+      listConversations.mockResolvedValue(listPage([listed('c1', 'Hello')]))
+      renderPane()
+      await sendHello(user)
+      await screen.findByText('Hi there')
+      getConversation.mockResolvedValue(read([
+        message(0, 'user', 'Hello'), message(1, 'assistant', 'Hi there'),
+        message(2, 'user', 'What changed?'), message(3, 'assistant', 'A new target was registered.'),
+      ]))
+
+      await user.click(screen.getByRole('button', { name: 'History' }))
+      await user.click(await screen.findByRole('button', { current: true, name: /^Hello/ }))
+
+      expect(await screen.findByText('A new target was registered.')).toBeInTheDocument()
+    })
+
     it('should open a conversation with a running reply from History, keeping the draft and the agent target, with Stop and focus on History', async () => {
       const user = userEvent.setup()
       listConversations.mockResolvedValue(listPage([listed('c2', 'Write a story', 'responding')]))

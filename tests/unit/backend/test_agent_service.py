@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy import text
 
 from pyrit.backend.models.agent import AgentConversationResponse
 from pyrit.backend.rest_tools import RestToolset
@@ -333,6 +334,32 @@ async def test_lookups_are_saved_in_order_and_replay_paired_on_the_next_turn(
     assert _roles_and_types(saved) == [*lookup, ("assistant", "text"), ("user", "text"), ("assistant", "text")]
     history = agent_target.received[1]
     assert _roles_and_types(history) == [("system", "text"), *lookup, ("assistant", "text"), ("user", "text")]
+
+
+async def test_a_failed_tool_result_save_keeps_only_complete_rounds_for_the_next_turn_async(
+    agent_target: MockAgentTarget, lookup_tools: MockRestToolset, sqlite_instance: MemoryInterface
+) -> None:
+    # Fail the second round's result after its call has been inserted.
+    async with await sqlite_instance.get_session_async() as session, session.begin():
+        await session.execute(
+            text(
+                "CREATE TRIGGER fail_result BEFORE INSERT ON PromptMemoryEntries "
+                "WHEN NEW.role = 'tool' AND NEW.sequence = 4 "
+                "BEGIN SELECT RAISE(ABORT, 'result unavailable'); END"
+            )
+        )
+    agent_target.calls = [("list_targets", {}), ("get_target", {"name": "chat"})]
+    service = AgentService()
+    conversation, _ = await _send_async(service, "Which targets?", toolset=lookup_tools)
+
+    saved = await _saved_async(sqlite_instance, conversation.id)
+    complete = [("user", "text"), ("assistant", "function_call"), ("tool", "function_call_output")]
+    assert _roles_and_types(saved) == [*complete, ("assistant", "error")]
+    assert CoPyRITAgentTurnEnd.from_message(saved[-1]) == CoPyRITAgentTurnEnd(outcome=CoPyRITAgentTurnOutcome.FAILED)
+
+    agent_target.calls = []
+    await _send_async(service, "Next question", conversation_id=conversation.id)
+    assert _roles_and_types(agent_target.received[-1][1:-2]) == complete
 
 
 def _sends_invalid_tool_calls(request: MessagePiece) -> list[Message]:
