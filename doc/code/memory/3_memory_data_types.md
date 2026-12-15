@@ -154,7 +154,7 @@ During execution the ID is available as `AttackContext.attack_result_id`, and `g
 
 The conversation's messages are ordinary `Message` objects in `PromptMemoryEntries`, with the header's ID as their conversation ID. They are saved with `add_message_to_memory_async` and read with `get_message_pieces_async(conversation_id=...)`. The conversation belongs to no attack execution, so attack history, attack analytics, and a `BatchScorer` run with labels leave it out. Readers of every piece, such as `ConversationAnalytics` or a `BatchScorer` run with only a time window, include it, as they include judge and adversarial conversations.
 
-An operator's message records the agent target it was sent to and the page the operator was viewing in `prompt_metadata`, under `pyrit_copyrit_message`. A turn that ended without a reply records how it ended under `pyrit_copyrit_turn_end`. `CoPyRITAgentMessageContext` and `CoPyRITAgentTurnEnd` write and read these values; a missing value, or one this version doesn't recognize, reads as unset.
+An operator's message records the agent target it was sent to and the page the operator was viewing in `prompt_metadata`, under `pyrit_copyrit_message`. A turn that ended without a reply records how it ended under `pyrit_copyrit_turn_end`, and each record of the operator pressing Start on the agent's proposal names the proposal and how the start went under `pyrit_copyrit_proposal_start`. `CoPyRITAgentMessageContext`, `CoPyRITAgentTurnEnd`, and `CoPyRITProposalStart` write and read these values; a missing value, or one this version doesn't recognize, reads as unset.
 
 (componentidentifiers)=
 ## ComponentIdentifiers
